@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>UFM - University Feed Me</title>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <style>
+    body { font-family: Arial; padding:20px; }
+    input, select { margin:5px 0; padding:5px; width:250px; }
+    button { margin:5px 0; padding:5px 10px; }
+    .meal { border:1px solid #ccc; padding:10px; margin:10px 0; }
+    .soldout { background-color:#f8d7da; }
+  </style>
+</head>
+<body>
+  <h1>UFM - University Feed Me</h1>
+
+  <!-- LOGIN -->
+  <div id="loginDiv">
+    <input type="email" id="email" placeholder="Your UniBo email"><br>
+    <input type="password" id="password" placeholder="Password"><br>
+    <button onclick="login()">Login / Register</button>
+    <p id="loginMsg"></p>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="appDiv" style="display:none;">
+    <h2>Post a Meal (Seller)</h2>
+    <input type="text" id="mealTitle" placeholder="Meal title"><br>
+    <input type="text" id="mealDesc" placeholder="Description"><br>
+    <input type="number" id="mealPrice" placeholder="Price in €"><br>
+    <input type="number" id="mealQty" placeholder="Quantity"><br>
+    <input type="text" id="mealSpice" placeholder="Spice Level"><br>
+    <input type="text" id="mealIngredients" placeholder="Ingredients"><br>
+    <input type="text" id="mealPickup" placeholder="Pickup Time / Location"><br>
+    <button onclick="postMeal()">Post Meal</button>
+
+    <h2>Available Meals (Buyer)</h2>
+    <div id="mealFeed"></div>
+  </div>
+
+  <script>
+    // 🔹 Firebase Config - REPLACE with your Firebase project info
+    const firebaseConfig = {
+ 	 apiKey: "AIzaSyAqqRgy1URJeH5s9mEBngtZNGEPt9DXM2A",
+  	authDomain: "ufm-2-fc4ab.firebaseapp.com",
+  	projectId: "ufm-2-fc4ab",
+  	storageBucket: "ufm-2-fc4ab.firebasestorage.app",
+  	messagingSenderId: "1099066636369",
+  	appId: "1:1099066636369:web:99e7bd940d08a93e996070"
+     };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+
+    // 🔹 LOGIN / REGISTER
+    async function login() {
+      const email = document.getElementById('email').value;
+      const password = document.getElementById('password').value;
+      const loginMsg = document.getElementById('loginMsg');
+
+      if(!email.endsWith('@unibo.it')){
+        loginMsg.innerText = 'Only UniBo emails allowed!';
+        return;
+      }
+
+      try { await auth.signInWithEmailAndPassword(email, password); }
+      catch { await auth.createUserWithEmailAndPassword(email, password); }
+
+      document.getElementById('loginDiv').style.display = 'none';
+      document.getElementById('appDiv').style.display = 'block';
+      loadMeals();
+    }
+
+    // 🔹 POST MEAL
+    async function postMeal() {
+      const title = document.getElementById('mealTitle').value;
+      const desc = document.getElementById('mealDesc').value;
+      const price = parseFloat(document.getElementById('mealPrice').value);
+      const qty = parseInt(document.getElementById('mealQty').value);
+      const spice = document.getElementById('mealSpice').value;
+      const ingredients = document.getElementById('mealIngredients').value;
+      const pickup = document.getElementById('mealPickup').value;
+      const user = auth.currentUser;
+
+      if(!title || !desc || !price || !qty){ alert("Fill required fields"); return; }
+
+      await db.collection('meals').add({
+        seller_id: user.uid,
+        title, description: desc, price, quantity: qty,
+        spice_level: spice, ingredients, pickup_time: pickup,
+        created_at: new Date(), rating_sum:0, rating_count:0
+      });
+
+      alert("Meal posted!");
+      document.getElementById('mealTitle').value = '';
+      document.getElementById('mealDesc').value = '';
+      document.getElementById('mealPrice').value = '';
+      document.getElementById('mealQty').value = '';
+      document.getElementById('mealSpice').value = '';
+      document.getElementById('mealIngredients').value = '';
+      document.getElementById('mealPickup').value = '';
+
+      loadMeals();
+    }
+
+    // 🔹 LOAD MEALS
+    async function loadMeals() {
+      const mealFeed = document.getElementById('mealFeed');
+      mealFeed.innerHTML = '';
+      const snapshot = await db.collection('meals').orderBy('created_at','desc').get();
+      snapshot.forEach(doc => {
+        const meal = doc.data();
+        const div = document.createElement('div');
+        div.className = 'meal';
+        if(meal.quantity <=0) div.className += ' soldout';
+
+        const avgRating = meal.rating_count ? (meal.rating_sum/meal.rating_count).toFixed(1) : 'No ratings';
+        div.innerHTML = `
+          <b>${meal.title}</b> - €${meal.price} - Qty: ${meal.quantity}<br>
+          <b>Spice:</b> ${meal.spice_level} <br>
+          <b>Ingredients:</b> ${meal.ingredients} <br>
+          <b>Description:</b> ${meal.description} <br>
+          <b>Pickup:</b> ${meal.pickup_time}<br>
+          <b>Rating:</b> ${avgRating} <br>
+          <button onclick="reserveMeal('${doc.id}',${meal.quantity})" ${meal.quantity<=0?'disabled':''}>Reserve Meal</button>
+          <button onclick="rateMeal('${doc.id}')">Rate Seller</button>
+        `;
+        mealFeed.appendChild(div);
+      });
+    }
+
+    // 🔹 RESERVE FUNCTION
+    async function reserveMeal(mealId, qty) {
+      if(qty <=0){ alert("Sold out"); return; }
+      const user = auth.currentUser;
+      await db.collection('orders').add({
+        meal_id: mealId,
+        buyer_id: user.uid,
+        status: 'reserved',
+        reserved_at: new Date()
+      });
+      const mealRef = db.collection('meals').doc(mealId);
+      await mealRef.update({ quantity: qty-1 });
+      loadMeals();
+      alert("Meal reserved!");
+    }
+
+    // 🔹 RATE FUNCTION
+    async function rateMeal(mealId) {
+      const rating = prompt("Rate seller 1-5 stars:");
+      const r = parseInt(rating);
+      if(!r || r<1 || r>5){ alert("Invalid rating"); return; }
+
+      const mealRef = db.collection('meals').doc(mealId);
+      const mealSnap = await mealRef.get();
+      const mealData = mealSnap.data();
+
+      await mealRef.update({
+        rating_sum: mealData.rating_sum + r,
+        rating_count: mealData.rating_count + 1
+      });
+      loadMeals();
+      alert("Rating submitted!");
+    }
+  </script>
+</body>
+</html>
+
+
+
